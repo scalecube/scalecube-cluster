@@ -39,6 +39,7 @@ public class MetadataStoreImpl implements MetadataStore {
   // State
 
   private final Map<Member, ByteBuffer> membersMetadata = new ConcurrentHashMap<>();
+  private final Map<Member, Mono<ByteBuffer>> fetches = new ConcurrentHashMap<>();
 
   // Scheduler
 
@@ -146,6 +147,10 @@ public class MetadataStoreImpl implements MetadataStore {
 
   @Override
   public Mono<ByteBuffer> fetchMetadata(Member member) {
+    return Mono.defer(() -> fetches.computeIfAbsent(member, this::requestMetadata));
+  }
+
+  private Mono<ByteBuffer> requestMetadata(Member member) {
     return Mono.defer(
         () -> {
           final String cid = UUID.randomUUID().toString();
@@ -183,7 +188,9 @@ public class MetadataStoreImpl implements MetadataStore {
                           targetAddress,
                           config.metadataTimeout(),
                           th.toString()));
-        });
+        })
+        .doFinally(s -> fetches.remove(member))
+        .cache();
   }
 
   // ================================================
@@ -227,6 +234,7 @@ public class MetadataStoreImpl implements MetadataStore {
     LOGGER.debug("[{}] Send GetMetadataResp to {}", localMember, sender);
     transport
         .send(sender, response)
+        .retry(1) // a dead connection (sender restarted) is evicted on failure: retry on a new one
         .subscribe(
             null,
             ex ->
