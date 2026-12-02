@@ -30,6 +30,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -257,6 +258,47 @@ public class MembershipProtocolTest extends BaseTest {
 
     assertTrue(cmAEvents.isEmpty(), "events: " + cmAEvents);
     assertFalse(cmA.memberById(member.id()).isPresent(), "member must not be added");
+  }
+
+  @Test
+  public void testRepeatedAliveSharesInFlightMetadataFetch() {
+    final NetworkEmulatorTransport a = createTransport();
+    final NetworkEmulatorTransport b = createTransport();
+    final NetworkEmulatorTransport d = createTransport();
+    final List<String> addresses = Arrays.asList(a.address(), b.address());
+
+    final MembershipProtocolImpl cmA =
+        createMembership(a, testConfig(addresses).metadataTimeout(2000));
+    createMembership(b, addresses);
+
+    // Member on d, unknown to A, whose metadata replies to A are dropped for now
+    final Member member = new Member(FAKE_MEMBER_ID, null, d.address(), NAMESPACE);
+    new MetadataStoreImpl(member, d, null, testConfig(addresses), scheduler).start();
+    d.networkEmulator().blockOutbound(a.address());
+    final AtomicInteger requests = new AtomicInteger();
+    d.listen()
+        .filter(m -> MetadataStoreImpl.GET_METADATA_REQ.equals(m.qualifier()))
+        .subscribe(m -> requests.incrementAndGet());
+
+    awaitSeconds(2);
+
+    // Gossip and SYNC repeat the record while its fetch is in flight
+    final MembershipRecord alive = new MembershipRecord(member, MemberStatus.ALIVE, 0);
+    for (int i = 0; i < 5; i++) {
+      sendSync(b, a, alive);
+    }
+    awaitProcessed(b, a);
+    awaitSeconds(1); // within metadataTimeout: the first fetch is still in flight
+
+    assertEquals(1, requests.get(), "metadata requests while one is in flight");
+
+    // Once that fetch timed out, the next repeat fetches again
+    d.networkEmulator().unblockOutbound(a.address());
+    awaitSeconds(2);
+    sendSync(b, a, alive);
+    awaitSeconds(1);
+
+    assertTrue(cmA.memberById(member.id()).isPresent(), "member must be added");
   }
 
   @Test
