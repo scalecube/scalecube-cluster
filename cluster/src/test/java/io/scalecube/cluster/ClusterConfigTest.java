@@ -57,6 +57,7 @@ import io.scalecube.transport.netty.websocket.WebsocketTransportFactory;
 import java.util.List;
 import java.util.Properties;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.util.SetSystemProperty;
 
 class ClusterConfigTest {
 
@@ -201,18 +202,14 @@ class ClusterConfigTest {
   }
 
   @Test
+  @SetSystemProperty(key = PING_INTERVAL_PROP_NAME, value = "111")
   void testInjectedPropertiesWinOverSystemProperties() {
-    System.setProperty(PING_INTERVAL_PROP_NAME, "111");
-    try {
-      final var properties = new Properties();
-      properties.setProperty(PING_INTERVAL_PROP_NAME, "222");
+    final var properties = new Properties();
+    properties.setProperty(PING_INTERVAL_PROP_NAME, "222");
 
-      assertEquals(222, new ClusterConfig(properties).failureDetectorConfig().pingInterval());
-      assertEquals(111, new ClusterConfig().failureDetectorConfig().pingInterval());
-      assertEquals("111", System.getProperty(PING_INTERVAL_PROP_NAME), "no write-back");
-    } finally {
-      System.clearProperty(PING_INTERVAL_PROP_NAME);
-    }
+    assertEquals(222, new ClusterConfig(properties).failureDetectorConfig().pingInterval());
+    assertEquals(111, new ClusterConfig().failureDetectorConfig().pingInterval());
+    assertEquals("111", System.getProperty(PING_INTERVAL_PROP_NAME), "no write-back");
   }
 
   @Test
