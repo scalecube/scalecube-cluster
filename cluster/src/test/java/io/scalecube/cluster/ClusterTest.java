@@ -9,6 +9,7 @@ import static reactor.core.publisher.Sinks.EmitFailureHandler.FAIL_FAST;
 import io.scalecube.cluster.membership.MembershipEvent;
 import io.scalecube.cluster.membership.MembershipEvent.Type;
 import io.scalecube.cluster.metadata.MetadataCodec;
+import io.scalecube.cluster.transport.api.Message;
 import io.scalecube.transport.netty.tcp.TcpTransportFactory;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
@@ -85,6 +86,60 @@ public class ClusterTest extends BaseTest {
     }
 
     shutdown(Arrays.asList(seedNode, otherNode));
+  }
+
+  @Test
+  public void testHandlerExceptionDoesNotStopEvents() throws Exception {
+    // Second event of each kind arrives only if the first exception didn't stop the stream
+    var messages = new CountDownLatch(2);
+    var gossips = new CountDownLatch(2);
+    var membershipEvents = new CountDownLatch(2);
+
+    Cluster seedNode =
+        new ClusterImpl()
+            .transportFactory(TcpTransportFactory::new)
+            .handler(
+                cluster ->
+                    new ClusterMessageHandler() {
+                      @Override
+                      public void onMessage(Message message) {
+                        messages.countDown();
+                        throw new RuntimeException("onMessage");
+                      }
+
+                      @Override
+                      public void onGossip(Message gossip) {
+                        gossips.countDown();
+                        throw new RuntimeException("onGossip");
+                      }
+
+                      @Override
+                      public void onMembershipEvent(MembershipEvent event) {
+                        membershipEvents.countDown();
+                        throw new RuntimeException("onMembershipEvent");
+                      }
+                    })
+            .startAwait();
+
+    List<Cluster> nodes = new ArrayList<>(List.of(seedNode));
+    try {
+      for (int i = 0; i < 2; i++) {
+        Cluster node =
+            new ClusterImpl()
+                .membership(opts -> opts.seedMembers(seedNode.address()))
+                .transportFactory(TcpTransportFactory::new)
+                .startAwait();
+        nodes.add(node);
+        node.transport().send(seedNode.address(), Message.fromData("message")).block(TIMEOUT);
+        node.spreadGossip(Message.fromData("gossip")).block(TIMEOUT);
+      }
+
+      assertTrue(messages.await(5, TimeUnit.SECONDS), "messages");
+      assertTrue(gossips.await(5, TimeUnit.SECONDS), "gossips");
+      assertTrue(membershipEvents.await(5, TimeUnit.SECONDS), "membershipEvents");
+    } finally {
+      shutdown(nodes);
+    }
   }
 
   @Test

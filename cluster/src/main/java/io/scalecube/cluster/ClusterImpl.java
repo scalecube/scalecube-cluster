@@ -29,6 +29,7 @@ import java.util.Properties;
 import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
@@ -286,21 +287,22 @@ public final class ClusterImpl implements Cluster {
 
   private void startHandler() {
     ClusterMessageHandler handler = this.handler.apply(this);
+    subscribeHandler("onMessage", listenMessage(), handler::onMessage);
+    subscribeHandler("onMembershipEvent", listenMembership(), handler::onMembershipEvent);
+    subscribeHandler("onGossip", listenGossip(), handler::onGossip);
+  }
+
+  private <T> void subscribeHandler(String name, Flux<T> flux, Consumer<T> consumer) {
     actionsDisposables.add(
-        listenMessage()
-            .subscribe(
-                handler::onMessage,
-                ex -> LOGGER.error("[{}][onMessage][error] cause:", localMember, ex)));
-    actionsDisposables.add(
-        listenMembership()
-            .subscribe(
-                handler::onMembershipEvent,
-                ex -> LOGGER.error("[{}][onMembershipEvent][error] cause:", localMember, ex)));
-    actionsDisposables.add(
-        listenGossip()
-            .subscribe(
-                handler::onGossip,
-                ex -> LOGGER.error("[{}][onGossip][error] cause:", localMember, ex)));
+        flux.subscribe(
+            value -> {
+              try {
+                consumer.accept(value);
+              } catch (Exception ex) {
+                LOGGER.error("[{}][{}] Exception occurred:", localMember, name, ex);
+              }
+            },
+            ex -> LOGGER.error("[{}][{}][error] cause:", localMember, name, ex)));
   }
 
   private Flux<Message> listenMessage() {
