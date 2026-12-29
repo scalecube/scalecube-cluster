@@ -127,6 +127,7 @@ public final class TransportImpl implements Transport {
         .doOnNext(this::init)
         .doOnSuccess(t -> LOGGER.info("[start][{}] Bound cluster transport", t.address()))
         .doOnError(ex -> LOGGER.error("[start][{}] Exception occurred: {}", address, ex.toString()))
+        .doOnError(ex -> loopResources.dispose())
         .thenReturn(this)
         .cast(Transport.class)
         .contextWrite(

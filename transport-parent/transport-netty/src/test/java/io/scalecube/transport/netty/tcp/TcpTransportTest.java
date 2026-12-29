@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -64,6 +65,21 @@ public class TcpTransportTest extends BaseTest {
       transport.stop().block(TIMEOUT);
     }
     assertTrue(transport.isStopped());
+  }
+
+  @Test
+  public void testFailedStartDisposesLoopResources() throws Exception {
+    server = createTcpTransport();
+    var busyPort = Transport.parsePort(server.address());
+    var transport =
+        new TcpTransportFactory().createTransport(new TransportConfig().port(busyPort));
+
+    assertThrows(Exception.class, () -> transport.start().block(TIMEOUT));
+
+    var loopResourcesField = TransportImpl.class.getDeclaredField("loopResources");
+    loopResourcesField.setAccessible(true);
+    var loopResources = (LoopResources) loopResourcesField.get(transport);
+    assertTrue(loopResources.isDisposed(), "event loops leaked after failed start");
   }
 
   @Test
